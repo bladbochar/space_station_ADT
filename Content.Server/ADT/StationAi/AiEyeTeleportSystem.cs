@@ -101,6 +101,12 @@ public sealed class AiEyeTeleportSystem : EntitySystem
             return false;
         }
 
+        if (!_stationAi.CanAccessAiGrid(Transform(core.Owner).GridUid, Transform(target).GridUid))
+        {
+            failReason = Loc.GetString("ai-eye-teleport-not-on-camera");
+            return false;
+        }
+
         if (requireCamera)
         {
             if (!IsValidTarget(target, out failReason))
@@ -160,10 +166,7 @@ public sealed class AiEyeTeleportSystem : EntitySystem
     {
         failReason = null;
 
-        if (HasComp<StationAiVisionComponent>(target))
-            return true;
-
-        if (!HasCoordinatesSensors(target))
+        if (!HasComp<StationAiVisionComponent>(target) && !HasCoordinatesSensors(target))
         {
             failReason = Loc.GetString("ai-eye-teleport-no-sensors");
             return false;

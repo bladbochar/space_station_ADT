@@ -46,7 +46,7 @@ namespace Content.Server.Silicons.StationAi;
 
 public sealed partial class StationAiSystem : SharedStationAiSystem
 {
-    [Dependency] private EntityLookupSystem _lookup = default!;
+    // Grid-local EntityLookupSystem is no longer needed. //adt-tweak
     [Dependency] private SharedTransformSystem _xforms = default!;
     [Dependency] private ContainerSystem _container = default!;
     [Dependency] private MindSystem _mind = default!;
@@ -67,8 +67,7 @@ public sealed partial class StationAiSystem : SharedStationAiSystem
     [Dependency] private SiliconLawSystem _law = default!; // ADT-Tweak
     [Dependency] private GameTicker _ticker = default!; // ADT-Tweak
 
-    private readonly HashSet<Entity<StationAiCoreComponent>> _stationAiCores = new();
-
+    // GetStationAIs now enumerates cores without a cached set. //adt-tweak
     private readonly ProtoId<ChatNotificationPrototype> _turretIsAttackingChatNotificationPrototype = "TurretIsAttacking";
     private readonly ProtoId<ChatNotificationPrototype> _aiWireSnippedChatNotificationPrototype = "AiWireSnipped";
     private readonly ProtoId<ChatNotificationPrototype> _aiLosingPowerChatNotificationPrototype = "AiLosingPower";
@@ -496,19 +495,18 @@ public sealed partial class StationAiSystem : SharedStationAiSystem
 
     public HashSet<EntityUid> GetStationAIs(EntityUid gridUid)
     {
-        _stationAiCores.Clear();
-        _lookup.GetChildEntities(gridUid, _stationAiCores);
-
+        //adt-tweak-start
         var hashSet = new HashSet<EntityUid>();
-
-        foreach (var stationAiCore in _stationAiCores)
+        var cores = EntityQueryEnumerator<StationAiCoreComponent, TransformComponent>();
+        while (cores.MoveNext(out var uid, out var core, out var xform))
         {
-            if (!TryGetHeld((stationAiCore, stationAiCore.Comp), out var insertedAi))
+            if (!CanAccessAiGrid(xform.GridUid, gridUid) || !TryGetHeld((uid, core), out var insertedAi))
                 continue;
 
             hashSet.Add(insertedAi.Value);
         }
 
+        //adt-tweak-end
         return hashSet;
     }
 

@@ -30,13 +30,12 @@ public sealed partial class StationAiOverlay : Overlay
 
     public override OverlaySpace Space => OverlaySpace.WorldSpace;
 
-    private readonly HashSet<Vector2i> _visibleTiles = new();
-
+    // Visible tiles are cached per viewport and grid. //adt-tweak
     private readonly OverlayResourceCache<CachedResources> _resources = new();
 
     private ProtoId<ShaderPrototype> _activeShader = CameraStaticShader;
     private float _updateRate = 1f / 30f;
-    private float _accumulator;
+    // The accumulator moved to CachedResources. //adt-tweak
 
     public StationAiOverlay()
     {
@@ -69,90 +68,61 @@ public sealed partial class StationAiOverlay : Overlay
         var worldBounds = args.WorldBounds;
 
         var playerEnt = _player.LocalEntity;
-        _entManager.TryGetComponent(playerEnt, out TransformComponent? playerXform);
-        var gridUid = playerXform?.GridUid ?? EntityUid.Invalid;
-
-        // ADT-Tweak start
-        if (playerEnt is { } p &&
-            _entManager.TryGetComponent(p, out EyeComponent? eyeComp) &&
-            eyeComp.Target is { } target &&
-            !_entManager.Deleted(target) &&
-            _entManager.TryGetComponent(target, out TransformComponent? targetXform) &&
-            targetXform.GridUid is { } targetGrid)
-        {
-            gridUid = targetGrid;
-        }
-        // ADT-Tweak end
-
-        _entManager.TryGetComponent(gridUid, out MapGridComponent? grid);
-        _entManager.TryGetComponent(gridUid, out BroadphaseComponent? broadphase);
-
-        // ADT-Tweak start
+        //adt-tweak-start
         var visionNetwork = default(string?);
         if (playerEnt is { } player &&
             _entManager.TryGetComponent(player, out StationAiOverlayComponent? overlayComp))
         {
             visionNetwork = overlayComp.VisionNetwork;
         }
-        // ADT-Tweak end
 
         var invMatrix = args.Viewport.GetWorldToLocalMatrix();
-        _accumulator -= (float) _timing.FrameTime.TotalSeconds;
-
-        if (grid != null && broadphase != null)
+        // Each station fragment has its own local tile coordinates and transform.
+        res.Accumulator -= (float) _timing.FrameTime.TotalSeconds;
+        if (res.Accumulator <= 0f)
         {
-            var lookups = _entManager.System<EntityLookupSystem>();
-            var xforms = _entManager.System<SharedTransformSystem>();
+            res.Accumulator = MathF.Max(0f, res.Accumulator + _updateRate);
+            res.Grids.Clear();
+            if (playerEnt is { } viewer)
+                _entManager.System<SharedStationAiSystem>().GetVisionGrids(viewer, args.WorldAABB, ref res.Grids);
 
-            if (_accumulator <= 0f)
+            var vision = _entManager.System<StationAiVisionSystem>();
+            for (var i = 0; i < res.Grids.Count; i++)
             {
-                _accumulator = MathF.Max(0f, _accumulator + _updateRate);
-                _visibleTiles.Clear();
-                _entManager.System<StationAiVisionSystem>().GetView((gridUid, broadphase, grid), worldBounds, _visibleTiles, visionNetwork: visionNetwork); // ADT-Tweak
+                if (i == res.VisibleTiles.Count)
+                    res.VisibleTiles.Add(new HashSet<Vector2i>());
+
+                var tiles = res.VisibleTiles[i];
+                tiles.Clear();
+                var (uid, grid) = res.Grids[i];
+                if (_entManager.TryGetComponent(uid, out BroadphaseComponent? broadphase))
+                    vision.GetView((uid, broadphase, grid), worldBounds, tiles, visionNetwork: visionNetwork);
             }
-
-            var gridMatrix = xforms.GetWorldMatrix(gridUid);
-            var matty =  Matrix3x2.Multiply(gridMatrix, invMatrix);
-
-            // Draw visible tiles to stencil
-            worldHandle.RenderInRenderTarget(res.StencilTexture!, () =>
-            {
-                worldHandle.SetTransform(matty);
-
-                foreach (var tile in _visibleTiles)
-                {
-                    var aabb = lookups.GetLocalBounds(tile, grid.TileSize);
-                    worldHandle.DrawRect(aabb, Color.White);
-                }
-            },
-            Color.Transparent);
-
-            // Once this is gucci optimise rendering.
-            worldHandle.RenderInRenderTarget(res.StaticTexture!,
-            () =>
-            {
-                worldHandle.SetTransform(invMatrix);
-                var shader = _proto.Index(_activeShader).Instance();
-                worldHandle.UseShader(shader);
-                worldHandle.DrawRect(worldBounds, Color.White);
-            },
-            Color.Black);
         }
-        // Not on a grid
-        else
+
+        var lookups = _entManager.System<EntityLookupSystem>();
+        var xforms = _entManager.System<SharedTransformSystem>();
+        worldHandle.RenderInRenderTarget(res.StencilTexture!, () =>
         {
-            worldHandle.RenderInRenderTarget(res.StencilTexture!, () =>
+            for (var i = 0; i < res.Grids.Count; i++)
             {
-            },
-            Color.Transparent);
+                var (uid, grid) = res.Grids[i];
+                if (res.VisibleTiles[i].Count == 0 || _entManager.Deleted(uid))
+                    continue;
 
-            worldHandle.RenderInRenderTarget(res.StaticTexture!,
-            () =>
-            {
-                worldHandle.SetTransform(Matrix3x2.Identity);
-                worldHandle.DrawRect(worldBounds, Color.Black);
-            }, Color.Black);
-        }
+                worldHandle.SetTransform(xforms.GetWorldMatrix(uid) * invMatrix);
+                foreach (var tile in res.VisibleTiles[i])
+                    worldHandle.DrawRect(lookups.GetLocalBounds(tile, grid.TileSize), Color.White);
+            }
+        }, Color.Transparent);
+
+        worldHandle.RenderInRenderTarget(res.StaticTexture!, () =>
+        {
+            worldHandle.SetTransform(invMatrix);
+            worldHandle.UseShader(_proto.Index(_activeShader).Instance());
+            worldHandle.DrawRect(worldBounds, Color.White);
+        }, Color.Black);
+        //adt-tweak-end
 
         // Use the lighting as a mask
         worldHandle.UseShader(_proto.Index(StencilMaskShader).Instance());
@@ -176,6 +146,11 @@ public sealed partial class StationAiOverlay : Overlay
 
     private sealed class CachedResources : IDisposable
     {
+        //adt-tweak-start
+        public List<Entity<MapGridComponent>> Grids = new();
+        public readonly List<HashSet<Vector2i>> VisibleTiles = new();
+        public float Accumulator;
+        //adt-tweak-end
         public IRenderTexture? StaticTexture;
         public IRenderTexture? StencilTexture;
 

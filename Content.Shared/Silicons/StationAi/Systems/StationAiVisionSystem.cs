@@ -67,7 +67,7 @@ _areaGridQuery = GetEntityQuery<AreaGridComponent>(); // ADT-tweak
     /// <summary>
     /// Returns whether a tile is accessible based on vision.
     /// </summary>
-    public bool IsAccessible(Entity<BroadphaseComponent, MapGridComponent> grid, Vector2i tile, float expansionSize = 8.5f, bool fastPath = false)
+    public bool IsAccessible(Entity<BroadphaseComponent, MapGridComponent> grid, Vector2i tile, float expansionSize = 8.5f, bool fastPath = false, string? visionNetwork = null) //adt-tweak
     {
         _viewportTiles.Clear();
         _opaque.Clear();
@@ -84,7 +84,7 @@ _areaGridQuery = GetEntityQuery<AreaGridComponent>(); // ADT-tweak
 
         foreach (var seed in _seeds)
         {
-            if (!seed.Comp.Enabled)
+            if (seed.Comp.VisionNetwork != visionNetwork || !seed.Comp.Enabled) //adt-tweak
                 continue;
 
             if (seed.Comp.NeedsPower && !_power.IsPowered(seed.Owner))
@@ -96,7 +96,7 @@ _areaGridQuery = GetEntityQuery<AreaGridComponent>(); // ADT-tweak
             _job.Data.Add(seed);
         }
 
-        if (_seeds.Count == 0)
+        if (_job.Data.Count == 0) //adt-tweak
             return false;
 
         // Skip occluders step if we're just doing range checks.
@@ -199,7 +199,7 @@ _areaGridQuery = GetEntityQuery<AreaGridComponent>(); // ADT-tweak
         }
         // ADT-Tweak end
 
-        if (_seeds.Count == 0)
+        if (_job.Data.Count == 0) //adt-tweak
             return;
 
         // Get viewport tiles
@@ -350,7 +350,7 @@ _areaGridQuery = GetEntityQuery<AreaGridComponent>(); // ADT-tweak
             // Either xray-vision or system is doing a quick-and-dirty check.
             if (!seed.Comp.Occluded || System.FastPath)
             {
-                var squircles = Maps.GetLocalTilesIntersecting(Grid.Owner,
+                var squircles = Maps.GetTilesIntersecting(Grid.Owner, //adt-tweak
                     Grid.Comp,
                     new Circle(System._xforms.GetWorldPosition(seedXform), seed.Comp.Range), ignoreEmpty: false);
 

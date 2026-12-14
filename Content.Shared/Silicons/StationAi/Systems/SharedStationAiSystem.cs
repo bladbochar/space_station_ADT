@@ -180,11 +180,8 @@ public abstract partial class SharedStationAiSystem : EntitySystem
         // Similar to the inrange check but more optimised so server doesn't die.
         var targetXform = Transform(args.Target);
 
-        // No cross-grid
-        if (targetXform.GridUid != args.Actor.Comp.GridUid)
-        {
+        if (!CanAccessAiGrid(args.Actor.Comp.GridUid, targetXform.GridUid)) //adt-tweak
             return;
-        }
 
         if (!_broadphaseQuery.TryComp(targetXform.GridUid, out var broadphase) || !_gridQuery.TryComp(targetXform.GridUid, out var grid))
         {
@@ -207,11 +204,13 @@ public abstract partial class SharedStationAiSystem : EntitySystem
         args.Handled = true;
         var targetXform = Transform(args.Target);
 
-        // No cross-grid
-        if (targetXform.GridUid != Transform(args.User).GridUid)
-        {
+        //adt-tweak-start
+        // Only a station AI can use cameras across station fragments.
+        var sourceGrid = Transform(args.User).GridUid;
+        if (sourceGrid != targetXform.GridUid &&
+            (!HasComp<StationAiHeldComponent>(args.User) || !CanAccessAiGrid(sourceGrid, targetXform.GridUid)))
             return;
-        }
+        //adt-tweak-end
 
         // Validate it's in camera range yes this is expensive.
         // Yes it needs optimising
@@ -222,7 +221,7 @@ public abstract partial class SharedStationAiSystem : EntitySystem
 
         var targetTile = Maps.LocalToTile(targetXform.GridUid.Value, grid, targetXform.Coordinates);
 
-        args.InRange = _vision.IsAccessible((targetXform.GridUid.Value, broadphase, grid), targetTile);
+        args.InRange = _vision.IsAccessible((targetXform.GridUid.Value, broadphase, grid), targetTile, visionNetwork: ent.Comp.VisionNetwork); //adt-tweak
     }
 
 
